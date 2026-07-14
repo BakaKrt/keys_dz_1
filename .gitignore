@@ -1,0 +1,3 @@
+*.pptx
+cfg.py
+/.venv_rocm
