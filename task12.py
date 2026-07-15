@@ -1,66 +1,66 @@
-import torch
-from transformers import AutoTokenizer, AutoModelForCausalLM
+import asyncio
 import time
 
-MODEL_NAMES = [
-    "Qwen/Qwen3.5-4B",           # проверьте актуальное имя
-    "google/gemma-2-4b-it",      # актуальное имя
-    "Vikhrmodels/QVikhr-3-4B-Instruction"
-]
+from openai.types import CompletionUsage
+from cfg import CLIENT_KEY, LOCAL_API_URL
+from openai import AsyncOpenAI
 
-USER_PROMPT = "Пользователь спрашивает: как отменить автопродление подписки в мобильном приложении на iOS? Составь пошаговую инструкцию."
+client = AsyncOpenAI(base_url=LOCAL_API_URL, api_key=CLIENT_KEY)
 
-DEVICE = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
-print(f"--- Использование устройства: {DEVICE} ---\n")
+PROMPT = "Пользователь спрашивает: как отменить автопродление подписки в мобильном приложении на iOS? Составь пошаговую инструкцию."
+MODELS = ["qwen/qwen3.5-4b"]
 
-for MODEL_NAME in MODEL_NAMES:
-    start_time = time.time()
-    print(f"=== Запуск модели {MODEL_NAME} на устройстве {DEVICE} ===")
+price_1000_inp_tokens: float = 0.004 #рубли
+price_1000_out_tokens: float = 0.02
 
-    # Исправлено: убрали .to(DEVICE) у токенизатора
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME, trust_remote_code=True)
+async def measure(model):
+    print(f"\n=== Модель: {model} ===")
 
-    # Для некоторых моделей нужно установить pad_token
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
+    # 1) Замер TTFT через поток
+    start = time.perf_counter_ns()
 
-    model = AutoModelForCausalLM.from_pretrained(
-        MODEL_NAME,
-        torch_dtype=torch.bfloat16,  # при необходимости заменить на float16
-        device_map="auto"            # автоматическое распределение
-    ).to(DEVICE)
+    response = await client.chat.completions.create(
+        model=model,
+        messages=[{"role": "user", "content": PROMPT}],
+        stream=True,
+        max_tokens=1,
+        temperature=0.7
+    )
 
-    # Используем шаблон чата (если модель его поддерживает)
-    messages = [{"role": "user", "content": USER_PROMPT}]
-    # ... загрузка токенизатора и модели ...
 
-    inputs = tokenizer(USER_PROMPT, return_tensors="pt", padding=True, truncation=True).to(DEVICE)
+    ttft_ms: int = 9999999
+    async for chunk in response:
+        if chunk.choices[0].delta.content is not None:
+            end = time.perf_counter_ns()
+            ttft_ms = int((end - start) / 1_000_000)
+            break
 
-    input_tokens_count = inputs['input_ids'].shape[1]   # или len(inputs['input_ids'][0])
+    end:int = time.perf_counter_ns()
+    print(f"время до первого токена в мс: {ttft_ms}")
 
-    with torch.no_grad():
-        outputs = model.generate(
-            **inputs,                          # <-- РАСПАКОВКА
-            max_new_tokens=800,
-            do_sample=True,
-            temperature=0.7,
-            pad_token_id=tokenizer.eos_token_id
-        )
+    response = await client.chat.completions.create(
+        model=model,
+        messages=[{"role": "user", "content": PROMPT}],
+        stream=False,
+        temperature=0.7
+    )
+    usage: CompletionUsage | None = response.usage
+    if usage is None:
+        return None, None, None, None
 
-    generated_text = tokenizer.decode(outputs[0], skip_special_tokens=True)
-    elapsed_time = time.time() - start_time
+    input_tokens = usage.prompt_tokens
+    output_tokens = usage.completion_tokens
+    print(f"Входных токенов:   {input_tokens}, стоимость: {input_tokens/1000}*{price_1000_inp_tokens}={input_tokens * price_1000_inp_tokens / 1000}р")
+    print(f"Выходных токенов: {output_tokens}, стоимость: {output_tokens/1000}*{price_1000_out_tokens}={output_tokens * price_1000_out_tokens / 1000}р")
 
-    total_tokens = outputs.shape[1]                     # длина всей последовательности
-    generated_tokens_count = total_tokens - input_tokens_count
+    llm_text: str | None = response.choices[0].message.content
+    if llm_text is None:
+        return None, None, None, None
 
-    print("\n==============================")
-    print(f"Время выполнения: {elapsed_time:.2f} секунд")
-    print("--- ВВОД (Prompt) ---")
-    print(USER_PROMPT)
-    print("\n=== ГЕНЕРИРУЕМЫЙ ОТВЕТ ===")
-    print(generated_text)
-    print(f"Количество входных токенов: {input_tokens_count}, выходных: {generated_tokens_count}")
 
-    # Очистка памяти перед следующей моделью
-    del model
-    torch.cuda.empty_cache()
+async def main(model_name:str):
+    #for model in MODELS:
+    await measure(model_name)
+
+if __name__ == "__main__":
+    asyncio.run(main(MODELS[0]))

@@ -1,3 +1,4 @@
 *.pptx
 cfg.py
 /.venv_rocm
+/__pycache__
