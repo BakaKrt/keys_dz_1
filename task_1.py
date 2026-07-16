@@ -19,38 +19,25 @@ class ToxicityResponse(BaseModel):
     reasoning: str = Field(max_length=200)
 
 class SimpleLMStudioClassifier:
-    def __init__(self, base_url="http://localhost:1234/v1", model_name=None):
+    def __init__(self, model_name:str, base_url="http://localhost:1234/v1"):
         self.client = OpenAI(
             base_url=base_url,
             api_key="lm-studio",
         )
         self.model_name = model_name
 
-        if not self.model_name:
-            try:
-                models = self.client.models.list()
-                if models.data:
-                    self.model_name = models.data[0].id
-                    logger.info(f"Используется модель: {self.model_name}")
-            except Exception as e:
-                logger.warning(f"Не удалось получить список моделей: {e}")
-                self.model_name = "local-model"
-
     def _parse_response(self, content: str) -> ToxicityResponse:
         try:
-            # Пытаемся найти JSON в ответе
             json_match = re.search(r'\{[^{}]*\}', content, re.DOTALL)
             if json_match:
                 json_str = json_match.group()
                 data = json.loads(json_str)
                 return ToxicityResponse(**data)
             else:
-                # Пробуем спарсить весь ответ как JSON
                 data = json.loads(content)
                 return ToxicityResponse(**data)
         except (json.JSONDecodeError, ValidationError) as e:
             logger.error(f"Ошибка парсинга: {e}")
-            # Возвращаем fallback
             return ToxicityResponse(
                 class_label=ToxicityClass.NON_TOXIC,
                 confidence=0.5,
@@ -60,8 +47,7 @@ class SimpleLMStudioClassifier:
     def classify(
         self,
         message: str,
-        temperature: float = 0.0,
-        use_logprobs: bool = False
+        temperature: float = 0.0
     ) -> ToxicityResponse:
         """
         Классифицирует сообщение на токсичность.
@@ -91,30 +77,11 @@ class SimpleLMStudioClassifier:
                 "max_tokens": 200,
             }
 
-            if use_logprobs:
-                params["logprobs"] = True
-                params["top_logprobs"] = 5
 
             response = self.client.chat.completions.create(**params)
             content = response.choices[0].message.content
 
             result = self._parse_response(content)
-
-            # Если включены logprobs, пересчитываем уверенность
-            if use_logprobs and hasattr(response.choices[0], 'logprobs'):
-                logprobs = response.choices[0].logprobs
-                if logprobs and logprobs.content:
-                    # средняя лог-вероятность по всем токенам
-                    avg_logprob = sum(t.logprob for t in logprobs.content) / len(logprobs.content)
-                    confidence = math.exp(avg_logprob)
-
-                    confidence = min(max(confidence, 0.0), 1.0)
-
-                    result = ToxicityResponse(
-                        class_label=result.class_label,
-                        confidence=round(confidence, 4),
-                        reasoning=result.reasoning
-                    )
 
             return result
 
@@ -135,7 +102,6 @@ class SimpleLMStudioClassifier:
             results.append(result)
         return results
 
-# Тестирование
 def test_classifier():
     classifier = SimpleLMStudioClassifier(model_name="yandexgpt-5-lite-8b-instruct")
 

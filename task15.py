@@ -8,15 +8,21 @@ from openai import AsyncOpenAI
 client = AsyncOpenAI(base_url=LOCAL_API_URL, api_key=CLIENT_KEY)
 
 PROMPT = "Пользователь пишет: 'Я смотрю фильм на двух устройствах одновременно, но на втором устройстве качество падает до 480p. Это нормально или баг?' Дай развёрнутый ответ."
-MODELS = ["qwen/qwen3.5-4b", "qwen/qwen3.5-9b"]
 
-price_1000_inp_tokens: float = 0.004 #рубли
-price_1000_out_tokens: float = 0.02
+class ModelAndPrice:
+    def __init__(self, model: str, inp_cost: float, output_cost:float) -> None:
+        self.model = model
+        self.in_cost = inp_cost
+        self.out_cost = output_cost
 
-async def measure(model):
+MODELS: list[ModelAndPrice] = [
+    ModelAndPrice("qwen/qwen3.5-4b", 0.004, 0.02),
+    ModelAndPrice("qwen/qwen3.5-9b", 0.016, 0.024),
+]
+
+async def measure(model:str, inpt_cost:float, output_cost: float):
     print(f"\n=== Модель: {model} ===")
 
-    # 1) Замер TTFT через поток
     start = time.perf_counter_ns()
 
     response = await client.chat.completions.create(
@@ -50,8 +56,8 @@ async def measure(model):
 
     input_tokens = usage.prompt_tokens
     output_tokens = usage.completion_tokens
-    print(f"Входных токенов:   {input_tokens}, стоимость: {input_tokens/1000}*{price_1000_inp_tokens}={input_tokens * price_1000_inp_tokens / 1000}р")
-    print(f"Выходных токенов: {output_tokens}, стоимость: {output_tokens/1000}*{price_1000_out_tokens}={output_tokens * price_1000_out_tokens / 1000}р")
+    print(f"Входных токенов:   {input_tokens}, стоимость: {input_tokens/1000}*{inpt_cost}={input_tokens * inpt_cost / 1000}р")
+    print(f"Выходных токенов: {output_tokens}, стоимость: {output_tokens/1000}*{output_cost}={output_tokens * output_cost / 1000}р")
 
     llm_text: str | None = response.choices[0].message.content
     if llm_text is None:
@@ -60,9 +66,8 @@ async def measure(model):
     print(f"ответ модели: {llm_text}")
 
 
-async def main(model_name:str):
-    #for model in MODELS:
-    await measure(model_name)
+async def main(model: ModelAndPrice):
+    await measure(model.model, model.in_cost, model.out_cost)
 
 if __name__ == "__main__":
-    asyncio.run(main(MODELS[0]))
+    asyncio.run(main(MODELS[1]))

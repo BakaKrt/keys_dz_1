@@ -59,7 +59,6 @@ async def measure(model):
 
 
 async def main(model_name:str):
-    #for model in MODELS:
     await measure(model_name)
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 import openai
 from openai.pagination import SyncPage
 from openai.types.chat import ChatCompletion
-from openai.types.model import Model  # Полезно для работы с переменными окружения
+from openai.types.model import Model
 
 
 class MyChat:
@@ -42,9 +42,8 @@ def main() -> None:
     try:
         client: OpenAIClient = OpenAIClient(
             "https://openrouter.ai/api/v1",
-
+            api_key="ТУТ БЫЛ КЛЮЧ"
         )
-        # client.update_models()
 
         chat: MyChat = MyChat(client, "openrouter/free", "")
         result = chat.chat(
